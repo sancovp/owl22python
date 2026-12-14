@@ -26,4 +26,4 @@ __all__ = [
     "Unwritable", "add_class", "add_object", "build_classes", "class_names", "forget_class",
     "generate_output_from_metastack", "owl22python", "python22owl", "read_class", "read_object",
 ]
-__version__ = "0.3.0"
+__version__ = "0.3.1"

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.1 — 2026-12-14
+
+The tests run on Python 3.9 again, on a system that still offers it. The package itself is 0.3.0's.
+
 ## 0.3.0 — 2026-12-14
 
 Made anew. In 0.1.0 an ontology gave one class, and only its fields. (0.2.0 was never released.)
