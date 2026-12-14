@@ -1,0 +1,32 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "owl22python"
+version = "0.3.0"
+description = "Classes stated in OWL, built in Python on pydantic stack core pieces, changed while they run, and written back to either."
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+authors = [{ name = "Isaac Wostrel-Rubin" }]
+keywords = ["owl", "ontology", "pydantic", "metaprogramming", "code-generation", "turtle"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Topic :: Software Development :: Code Generators",
+]
+dependencies = ["pydantic>=2", "pydantic-stack-core>=0.1.6"]
+
+[project.urls]
+Repository = "https://github.com/sancovp/owl22python"
+Changelog = "https://github.com/sancovp/owl22python/blob/HEAD/CHANGELOG.md"
+Issues = "https://github.com/sancovp/owl22python/issues"
+
+[project.optional-dependencies]
+dev = ["pytest", "owlready2", "rdflib"]
+
+[tool.setuptools]
+packages = ["owl22python"]

@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="320" viewBox="0 0 1280 320" role="img" aria-label="owl22python">
+  <rect width="1280" height="320" fill="#14161f"/>
+  <rect x="0" y="0" width="12" height="320" fill="#7c6cf2"/>
+  <text x="80" y="150" font-family="Helvetica, Arial, sans-serif" font-size="84" font-weight="700" fill="#f4f4f8">owl22python</text>
+  <text x="80" y="220" font-family="Helvetica, Arial, sans-serif" font-size="30" fill="#b9bccb"><tspan x="80" dy="0">Classes stated in OWL, built in Python, changed while they run, and written</tspan><tspan x="80" dy="40">back to either.</tspan></text>
+</svg>
