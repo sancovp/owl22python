@@ -4,7 +4,8 @@ import types
 
 import pytest
 
-from owl22python import Ontology, TemplatedClass, Unwritable, add_class, python22owl, read_class
+from owl22python import MethodPiece, Ontology, TemplatedClass, Unwritable, add_class, python22owl, read_class
+from owl22python import source as text
 
 
 def test_code_given_as_text_that_reads_what_nothing_brings_in_is_refused_by_name():
@@ -68,3 +69,61 @@ def test_spaces_on_an_empty_line_are_not_code():
     written = TemplatedClass.from_python(source).to_python()
     assert '"""x\n        \n"""\n\n        return a' in written
     assert TemplatedClass.from_python(written).to_python() == written
+
+
+NESTED_DOCSTRINGS = {
+    "a tab inside a line": 'class C:\n    class I:\n        """Says.\n\n        name\ttype\n        """\n        x = 1\n',
+    "a line joined by a backslash": 'class C:\n    class I:\n        """One sentence \\\n        that goes on."""\n',
+}
+
+
+@pytest.mark.parametrize("source", NESTED_DOCSTRINGS.values(), ids=NESTED_DOCSTRINGS)
+def test_a_nested_docstring_whose_spaces_move_with_its_margin_is_read(source):
+    assert TemplatedClass.from_python(source, "C").to_python() == source
+
+
+DEEP = {
+    "300 elif": "class C:\n    def f(self, x):\n        if x == 0:\n            return 0\n" + "".join(
+        f"        elif x == {each}:\n            return {each}\n" for each in range(1, 300)),
+    "a sum of 1200 terms": "class C:\n    a = " + " + ".join(["1"] * 1200) + "\n",
+    "600 chained calls": "class C:\n    a = x" + ".f()" * 600 + "\n",
+    "a number of 5000 digits": "class C:\n    a = 0x" + "f" * 5000 + "\n",
+}
+
+
+@pytest.mark.parametrize("source", DEEP.values(), ids=DEEP)
+def test_a_statement_however_deep_or_long_is_read(source):
+    assert TemplatedClass.from_python(source, "C").render() == source.rstrip()
+
+
+COMMENTS_BESIDE = {
+    "after a semicolon": ("class C:\n    a = 1;  # why\n", "class C:\n    a = 1;  # why\n"),
+    "after two statements": ("class C:\n    a = 1; b = 2;  # why\n", "class C:\n    a = 1\n    b = 2  # why\n"),
+    "a field last": ("class C:\n    a = 1; b: int = 2  # why\n", "class C:\n    a = 1\n    # why\n    b: int = 2\n"),
+    "a field on the class line": ("class C: b: int = 2  # why\n", "class C:\n    # why\n    b: int = 2\n"),
+    "pass last": ("class C:\n    a = 1; pass  # why\n", "class C:\n    a = 1\n    pass  # why\n"),
+    "a body on the def line": ("class C:\n    def f(self): x = 1; return x;  # why\n",
+                               "class C:\n    def f(self):\n        x = 1; return x  # why\n"),
+}
+
+
+@pytest.mark.parametrize("source, written", COMMENTS_BESIDE.values(), ids=COMMENTS_BESIDE)
+def test_the_comment_after_a_shared_line_stays_with_its_last_statement(source, written):
+    assert TemplatedClass.from_python(source, "C").to_python() == written
+    assert TemplatedClass.from_python(written, "C").to_python() == written
+
+
+def test_what_is_read_wrongly_is_refused_at_the_line_where_it_differs(monkeypatch):
+    source = "def f():\n    def g():\n        a = 1\n        b = 2\n        return a\n    return g\n"
+    kept = text._moved_out
+    for right, wrong, line in (("b = 2", "b = 3", 4), ("b = 2", "b = True", 4), ("b = 2\n", "\n", 4), ("a = 1", "c = 1", 3)):
+        monkeypatch.setattr(text, "_moved_out", lambda *args: kept(*args).replace(right, wrong))
+        with pytest.raises(Unwritable, match=f"on line {line} cannot be read as the source says it"):
+            MethodPiece.from_python(source, "f")
+
+
+def test_the_words_of_a_nested_docstring_are_still_held(monkeypatch):
+    kept = text._moved_out
+    monkeypatch.setattr(text, "_moved_out", lambda *args: kept(*args).replace("goes on", "ends"))
+    with pytest.raises(Unwritable, match="on line 3"):
+        TemplatedClass.from_python(NESTED_DOCSTRINGS["a line joined by a backslash"], "C")

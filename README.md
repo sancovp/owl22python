@@ -78,6 +78,34 @@ gate.open()
 gate.is_open                            # True
 ```
 
+One definition of a file at a time: `MethodPiece.from_python(source, name, line)` for a function,
+`TemplatedClass.from_python(source, name, line)` for a class, either of the name and the line left out. The line is the one the
+`def` or `class` keyword stands on, and reaches a definition anywhere in the file. A name alone reaches only the file's top,
+and of two of one name there the first is taken, though Python binds the name to the last: give the line. When nothing fits,
+`ValueError`. A function's piece holds its own text and none of the file's imports, so what it reads from around it is given
+to `function(names)`:
+
+```python
+import functools
+from owl22python import MethodPiece, TemplatedClass
+
+source = '''
+import functools
+
+if True:
+    @functools.lru_cache
+    def double(x: int) -> int:
+        return x * 2
+
+    class Box:
+        size: int = 2
+'''
+piece = MethodPiece.from_python(source, "double", line=6)
+piece.parameters                                                # ['x: int']
+piece.function({"functools": functools})(4)                     # 8
+TemplatedClass.from_python(source, line=9).to_class()().size    # 2
+```
+
 [dogworld](https://github.com/sancovp/dogworld) is built on this: its worlds are ontologies, and the code of everything in them
 is written into OWL by a language model while they live.
 
@@ -89,6 +117,7 @@ is written into OWL by a language model while they live.
 | | |
 |---|---|
 | `TemplatedClass` | a class as data: `from_python`, `from_class`, `from_dict`, `from_owl`; `to_python`, `to_class`, `to_dict`, `to_owl`; `add_attribute`, `add_method` |
+| `MethodPiece` | one function as data: `from_python`, `from_function`, `from_spec`; `render`, `function` |
 | `Ontology` | `from_xml`, `from_turtle`, `to_xml`; `individuals`, `axioms` |
 | `build_classes(ontology)` | every class it states, running |
 | `read_class`, `add_class`, `forget_class`, `class_names` | one class of an ontology: read, stated anew, taken out, listed |
@@ -107,6 +136,10 @@ individual with its parts as properties, beside the ordinary OWL statement of th
 a restriction for each typed field. Any OWL tool can read it. An ontology that knows nothing of owl22python still gives classes,
 their fields read from its domains, ranges and restrictions.
 
+A class read from Python keeps the comments in its methods' code, above each part, and after a setting or a line that several
+statements share. Every other comment of a class is left out: one after a field on a line of its own, on a `class` or `def`
+line, beside a docstring, or apart from the statement below it.
+
 **Code held in a definition or an ontology is run when its class is built and used.** Nothing here makes it safe: build only
 what you would run. For code you do not trust, put a lock around the whole program, as dogworld does.
 
@@ -123,6 +156,7 @@ To run the tests, from a copy of this repository: `pip install -e ".[dev]"`, the
 |---|---|---|
 | **0.1.0** | the first class of an ontology, its data properties read as fields | reached |
 | **0.3.0** | a class whole and both ways, every class in an ontology, Turtle, objects and their relations, each object its own memory | reached |
+| **0.4.0** | one function of a file read as a piece, and a function or a class picked by its line | reached |
 
 ## Links
 

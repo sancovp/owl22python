@@ -202,14 +202,13 @@ class TemplatedClass(MetaStack, RenderablePiece, TemplateAttributeMixin, Templat
         return built
 
     @classmethod
-    def from_python(cls, source: str, class_name: Optional[str] = None) -> TemplatedClass:
-        """The definition of a class in a Python file: the one named, or the first."""
-        tree = ast.parse(source)
-        node = next((part for part in tree.body
-                     if isinstance(part, ast.ClassDef) and class_name in (None, part.name)), None)
-        if node is None:
-            raise ValueError(f"the source has no class{f' {class_name}' if class_name else ''}")
-        return _definition(cls, node, source, _imports_for(node, tree))
+    def from_python(cls, source: str, class_name: Optional[str] = None, line: Optional[int] = None) -> TemplatedClass:
+        """The definition of a class in a Python file: the one named, on the line given, or the first.
+
+        A line is the one the `class` keyword stands on; without one, only the file's top is looked at.
+        """
+        node = text.definition_in(source, ast.ClassDef, "class", class_name, line)
+        return _definition(cls, node, source, _imports_for(node, text.held(source).tree))
 
     @classmethod
     def from_class(cls, made: type) -> TemplatedClass:
@@ -307,11 +306,11 @@ def _definition(made: type, node: ast.ClassDef, source: str, imports: List[str])
                       base_classes=[said(base) for base in node.bases],
                       keywords={word.arg: said(word.value) for word in node.keywords},
                       decorators=[said(part) for part in node.decorator_list],
-                      comment=text.comment_above(node, source.split("\n")))
+                      comment=text.comment_above(node, text.held(source).lines))
     for part in node.body[0 if ast.get_docstring(node, clean=False) is None else 1:]:
         if _is_sequence(part):
             definition.template_sequence = ast.literal_eval(part.value)
-        elif not isinstance(part, ast.Pass):
+        elif not isinstance(part, ast.Pass) or "#" in text.statement_code(part, source):
             definition.pieces.append(_piece_of(part, source))
     return definition
 
@@ -327,15 +326,16 @@ def _piece_of(part: ast.AST, source: str) -> Piece:
     def said(node: ast.AST) -> str:
         return text.expression_code(node, source)
 
-    comment = text.comment_above(part, source.split("\n"))
+    comment = text.comment_above(part, text.held(source).lines)
     if isinstance(part, (ast.FunctionDef, ast.AsyncFunctionDef)):
         parts = text.function_parts(part, source)
         if parts["decorators"] == ["property"]:
             return FieldPiece(name=parts["name"], type=parts["return_type"], description=parts["description"],
                               code=parts["code"], computed=True, parameters=parts["parameters"], comment=comment)
         return MethodPiece(**parts)
-    if isinstance(part, ast.AnnAssign) and isinstance(part.target, ast.Name):
-        stated = {"name": part.target.id, "type": said(part.annotation), "comment": comment}
+    if isinstance(part, ast.AnnAssign) and isinstance(part.target, ast.Name) and part.simple:
+        stated = {"name": part.target.id, "type": said(part.annotation),
+                  "comment": comment or text.comment_beside(part, text.held(source).lines)}
         call = part.value
         if not (isinstance(call, ast.Call) and getattr(call.func, "id", "") == "Field"
                 and len(call.args) <= 1 and all(word.arg for word in call.keywords)):

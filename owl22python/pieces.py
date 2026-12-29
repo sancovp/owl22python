@@ -66,6 +66,15 @@ class MethodPiece(Piece):
         return text.as_name(name, "a method")
 
     @classmethod
+    def from_python(cls, source: str, name: Optional[str] = None, line: Optional[int] = None) -> MethodPiece:
+        """One function of a Python file, its parameters as written: the one named, on the line given, or the first.
+
+        A line is the one the `def` keyword stands on; without one, only the file's top is looked at.
+        """
+        node = text.definition_in(source, (ast.FunctionDef, ast.AsyncFunctionDef), "function", name, line)
+        return cls(**text.function_parts(node, source))
+
+    @classmethod
     def from_function(cls, name: str, function: Callable, **stated: Any) -> MethodPiece:
         """A method made from a running function, which keeps running as it is; its code is read from its source."""
         piece = cls(name=name, **{key: value for key, value in stated.items() if value})

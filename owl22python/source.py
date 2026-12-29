@@ -20,7 +20,7 @@ import textwrap
 import tokenize
 import types
 import typing
-from typing import Any, Callable, Dict, FrozenSet, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, FrozenSet, Iterator, List, Optional, Set, Tuple
 
 INDENT = "    "
 
@@ -38,6 +38,57 @@ PRELUDE: Dict[str, str] = {
 
 class Unwritable(ValueError):
     """A part that runs but has no written form, with the reason."""
+
+
+# ── a file held as text ─────────────────────────────────────────────────────
+
+class _Held:
+    """What is worked out from a file's whole text, each once however many of its parts are then read."""
+
+    def __init__(self, source: str):
+        self.source = source
+
+    @functools.cached_property
+    def tree(self) -> ast.Module:
+        return ast.parse(self.source)
+
+    @functools.cached_property
+    def lines(self) -> List[str]:
+        return self.source.split("\n")
+
+    @functools.cached_property
+    def ended(self) -> List[str]:
+        """The lines as Python's parser counts them, each with its ending: a form feed ends none."""
+        return re.findall(r"[^\r\n]*(?:\r\n|\r|\n)|[^\r\n]+\Z", self.source)
+
+    @functools.cached_property
+    def inside_text(self) -> FrozenSet[int]:
+        return _inside_text(self.source)
+
+    @functools.cached_property
+    def stated_on(self) -> Dict[int, List[Any]]:
+        """Every `def` and `class` statement of the file, at any depth, by the line of its keyword."""
+        found: Dict[int, List[Any]] = {}
+        for node in ast.walk(self.tree):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                found.setdefault(node.lineno, []).append(node)
+        return found
+
+
+@functools.lru_cache(maxsize=4)
+def held(source: str) -> _Held:
+    """The file whose text this is, the last few kept. What it hands out is shared: read it, never change it."""
+    return _Held(source)
+
+
+def segment(node: ast.AST, source: str) -> str:
+    """The text of one node of a file, as `ast.get_source_segment` gives it. Its columns count UTF-8 bytes."""
+    first, last = node.lineno - 1, node.end_lineno - 1
+    lines = held(source).ended
+    if first == last:
+        return lines[first].encode()[node.col_offset:node.end_col_offset].decode()
+    return "".join([lines[first].encode()[node.col_offset:].decode(), *lines[first + 1:last],
+                    lines[last].encode()[:node.end_col_offset].decode()])
 
 
 # ── the shape of a piece of code ────────────────────────────────────────────
@@ -265,26 +316,73 @@ def _described(node: ast.AST) -> str:
     return described(inspect.cleandoc(ast.get_docstring(node, clean=False) or ""))
 
 
+def _parts(statements: List[Any]) -> Iterator[Tuple[int, Any]]:
+    """Every part of these statements in order, each with its line, without what only layout decides: `pass`, and the
+    spaces of a docstring. No call goes a level deeper with the code, so code of any depth is walked."""
+    docstrings: Set[int] = set()
+    waiting: List[Tuple[int, Any]] = [(statements[0].lineno if statements else 0, statements)]
+    while waiting:
+        line, part = waiting.pop()
+        if isinstance(part, list):
+            waiting.append((line, "]"))
+            waiting += [(line, one) for one in reversed(part) if not isinstance(one, ast.Pass)]
+        elif isinstance(part, ast.AST):
+            line = getattr(part, "lineno", line)
+            yield line, type(part)
+            if isinstance(part, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)) \
+                    and ast.get_docstring(part, clean=False) is not None:
+                docstrings.add(id(part.body[0].value))
+            if id(part) in docstrings:
+                yield line, "".join(part.value.split())
+            else:
+                waiting += [(line, value) for _, value in reversed(list(ast.iter_fields(part)))]
+        else:
+            yield line, (type(part), part)
+
+
+def _as_stated(code: str, statements: List[Any]) -> str:
+    """The code cut for these statements, when it says what they say. Raises Unwritable when it would not."""
+    for (line, said), (_, read) in zip(_parts(statements), _parts(ast.parse(code).body)):
+        if said != read:
+            raise Unwritable(f"the statement on line {line} cannot be read as the source says it")
+    return code
+
+
+def _begins_its_line(node: ast.AST, lines: List[str]) -> bool:
+    """Whether nothing but its margin stands before a statement on the line of its keyword."""
+    return not lines[node.lineno - 1].encode()[:node.col_offset].strip()
+
+
+def _after(node: ast.AST, lines: List[str]) -> str:
+    """What stands after a statement on the line it ends on, without the semicolon that ends it."""
+    return lines[node.end_lineno - 1].encode()[node.end_col_offset:].decode().strip().lstrip(";").strip()
+
+
 def body_code(node: ast.AST, source: str) -> str:
     """The code of a function's body after its docstring, its comments and layout kept."""
-    lines = source.split("\n")
+    lines = held(source).lines
     start, rest = _header_end(node, lines), node.body
     if ast.get_docstring(node, clean=False) is not None:
         start, rest = node.body[0].end_lineno, node.body[1:]
     if not rest:
         return "pass"
     if rest[0].lineno == start:
-        return tidy("; ".join(ast.get_source_segment(source, part) for part in rest))
+        if rest[-1].lineno == start:
+            said = "; ".join(segment(part, source) for part in rest)
+            return _as_stated(tidy(f"{said}  {comment_beside(rest[-1], lines)}"), rest)
+        said = (line for part in rest
+                for line in (comment_above(part, lines), statement_code(part, source)) if line)
+        return _as_stated(tidy("\n".join(said)), rest)
     margin, end = rest[0].col_offset, node.end_lineno
     while end < len(lines) and lines[end].lstrip().startswith("#") and \
             len(lines[end]) - len(lines[end].lstrip()) >= margin:
         end += 1
-    return _moved_out(lines, start, end, margin)
+    return _as_stated(_moved_out(source, start, end, margin), rest)
 
 
-def _moved_out(lines: List[str], start: int, end: int, margin: int) -> str:
+def _moved_out(source: str, start: int, end: int, margin: int) -> str:
     """The lines after `start` up to `end` without their margin, every string that spans lines left as it is."""
-    kept = _inside_text("\n".join(lines))
+    kept, lines = held(source).inside_text, held(source).lines
     return tidy("\n".join(line if number in kept else "" if not line.strip() else
                           line[margin:] if not line[:margin].strip() else line.lstrip()
                           for number, line in enumerate(lines[start:end], start + 1)))
@@ -306,10 +404,10 @@ def named_in_full(source: str, package: str) -> str:
 
 def expression_code(node: ast.AST, source: str) -> str:
     """One expression of a file as code of its own, bracketed when it only spans its lines inside brackets."""
-    code = ast.get_source_segment(source, node) or ast.unparse(node)
+    code = segment(node, source) or ast.unparse(node)
     if "\n" not in code:
         return code
-    line = source.split("\n")[node.lineno - 1]
+    line = held(source).lines[node.lineno - 1]
     margin = line[:len(line) - len(line.lstrip())]
     kept = _inside_text(f"_=({code}\n)")
     code = "\n".join(part[len(margin):] if number > 1 and number not in kept and part.startswith(margin) else part
@@ -324,17 +422,48 @@ def expression_code(node: ast.AST, source: str) -> str:
 def statement_code(node: ast.AST, source: str) -> str:
     """One statement of a file as code of its own."""
     first = min([node.lineno] + [part.lineno for part in getattr(node, "decorator_list", [])])
-    return _moved_out(source.split("\n"), first - 1, node.end_lineno, node.col_offset)
+    lines = held(source).lines
+    after = _after(node, lines)
+    if _begins_its_line(node, lines) and (not after or after.startswith("#")):
+        return _as_stated(_moved_out(source, first - 1, node.end_lineno, node.col_offset), [node])
+    # it shares a line with another statement or a header, so only its own text is taken
+    opening = lines[node.lineno - 1]
+    margin, kept = opening[:len(opening) - len(opening.lstrip())], held(source).inside_text
+    code = "\n".join(part[len(margin):] if number > node.lineno and number not in kept and part.startswith(margin)
+                     else part for number, part in enumerate(segment(node, source).split("\n"), node.lineno))
+    return _as_stated(tidy(f"{code}  {comment_beside(node, lines)}"), [node])
 
 
 def comment_above(node: ast.AST, lines: List[str]) -> str:
-    """The comment lines that stand directly above a definition."""
+    """The comment lines that stand directly above a statement; none when it does not begin its line."""
+    if not _begins_its_line(node, lines):
+        return ""
     first = min([node.lineno] + [part.lineno for part in getattr(node, "decorator_list", [])])
     found: List[str] = []
     while first > 1 and lines[first - 2].lstrip().startswith("#"):
         first -= 1
         found.insert(0, lines[first - 1].strip())
     return "\n".join(found)
+
+
+def comment_beside(node: ast.AST, lines: List[str]) -> str:
+    """The comment after a statement that shares the line it begins on; none when another statement stands between."""
+    after = _after(node, lines)
+    return after if after.startswith("#") and not _begins_its_line(node, lines) else ""
+
+
+def definition_in(source: str, kinds: Any, what: str, name: Optional[str], line: Optional[int]) -> Any:
+    """The `def` or `class` statement of a file picked by its name, its line or both.
+
+    A line is the one its `def` or `class` keyword stands on, and reaches a statement at any depth. Without one, only
+    the statements at the file's top are looked at, and the first that fits is taken. Raises ValueError when none does.
+    """
+    places = held(source).tree.body if line is None else held(source).stated_on.get(line, [])
+    found = next((node for node in places if isinstance(node, kinds) and name in (None, node.name)), None)
+    if found is None:
+        raise ValueError(f"the source has no {what}{f' {name}' if name else ''}"
+                         f"{' at its top level' if line is None else f' on line {line}'}")
+    return found
 
 
 def function_parts(node: ast.AST, source: str) -> Dict[str, Any]:
@@ -347,7 +476,7 @@ def function_parts(node: ast.AST, source: str) -> Dict[str, Any]:
             "decorators": [text(part) for part in node.decorator_list],
             "is_async": isinstance(node, ast.AsyncFunctionDef),
             "description": _described(node), "code": body_code(node, source),
-            "comment": comment_above(node, source.split("\n"))}
+            "comment": comment_above(node, held(source).lines)}
 
 
 _FUTURES = sum(getattr(__future__, name).compiler_flag for name in __future__.all_feature_names)
